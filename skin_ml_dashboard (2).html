@@ -1,0 +1,2036 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Skin · Neural Analysis</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300;1,400&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tensorflow/4.10.0/tf.min.js"></script>
+<style>
+:root {
+  --bg: #06070a;
+  --surface: #0d0f14;
+  --surface2: #131620;
+  --border: #1e2130;
+  --border2: #262b3d;
+  --gold: #c9a96e;
+  --gold2: #e8c97e;
+  --gold-dim: rgba(201,169,110,0.12);
+  --blue: #6e9fc9;
+  --blue2: #7eb8e8;
+  --green: #6ec98a;
+  --green2: #a8e87e;
+  --red: #c96e6e;
+  --red2: #e87e7e;
+  --purple: #a86ec9;
+  --warn: #c9966e;
+  --text: #d8d4cc;
+  --muted: #4a4f62;
+  --muted2: #6a6f82;
+  --glow-gold: rgba(201,169,110,0.15);
+  --glow-blue: rgba(110,159,201,0.15);
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Space Mono', monospace;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* ── Animated noise background ── */
+body::before {
+  content: '';
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 20% -10%, rgba(201,169,110,0.05) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 40% at 80% 110%, rgba(110,159,201,0.05) 0%, transparent 60%);
+}
+
+/* ══════════════════ LAYOUT ══════════════════ */
+
+.shell {
+  position: relative; z-index: 1;
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  min-height: 100vh;
+}
+
+/* ── Sidebar ── */
+.sidebar {
+  border-right: 1px solid var(--border);
+  padding: 32px 0;
+  display: flex; flex-direction: column;
+  position: sticky; top: 0; height: 100vh;
+  overflow-y: auto;
+}
+
+.brand {
+  padding: 0 28px 32px;
+  border-bottom: 1px solid var(--border);
+}
+
+.brand-eye {
+  width: 38px; height: 38px;
+  border: 1px solid var(--gold);
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 17px;
+  box-shadow: 0 0 20px var(--glow-gold);
+  margin-bottom: 14px;
+  position: relative;
+}
+.brand-eye::after {
+  content: '';
+  position: absolute; inset: -4px;
+  border-radius: 50%;
+  border: 1px solid rgba(201,169,110,0.2);
+}
+
+.brand-name {
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 1.15rem; font-weight: 600;
+  color: var(--gold2); letter-spacing: 0.08em;
+  line-height: 1.2;
+}
+
+.brand-sub {
+  font-size: 0.58rem; letter-spacing: 0.3em; text-transform: uppercase;
+  color: var(--muted); margin-top: 3px;
+}
+
+/* Sidebar nav */
+.nav {
+  padding: 20px 0; flex: 1;
+}
+
+.nav-group-label {
+  font-size: 0.52rem; letter-spacing: 0.32em; text-transform: uppercase;
+  color: var(--muted); padding: 0 28px 8px; margin-top: 12px;
+}
+
+.nav-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 28px; cursor: pointer;
+  font-size: 0.72rem; letter-spacing: 0.08em;
+  color: var(--muted2); transition: all 0.2s;
+  border-left: 2px solid transparent;
+  user-select: none;
+}
+.nav-item:hover { color: var(--text); background: rgba(255,255,255,0.02); }
+.nav-item.active {
+  color: var(--gold2);
+  border-left-color: var(--gold);
+  background: var(--gold-dim);
+}
+.nav-item .nicon { font-size: 0.85rem; width: 18px; text-align: center; }
+
+/* Status widget in sidebar */
+.sidebar-status {
+  margin: 0 18px 20px;
+  border: 1px solid var(--border2);
+  border-radius: 10px; padding: 14px;
+  background: var(--surface);
+}
+.ss-label { font-size: 0.55rem; letter-spacing: 0.22em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.ss-row { display: flex; align-items: center; gap: 8px; font-size: 0.68rem; color: var(--muted2); }
+.ss-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+.ss-dot.trained { background: var(--green2); box-shadow: 0 0 8px var(--green2); }
+.ss-dot.training { background: var(--gold2); box-shadow: 0 0 8px var(--gold2); animation: blink 0.7s infinite; }
+.ss-dot.error { background: var(--red2); }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+
+/* ── Main content ── */
+.main {
+  display: flex; flex-direction: column;
+  min-height: 100vh;
+}
+
+/* Page header strip */
+.page-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 22px 40px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(13,15,20,0.8);
+  backdrop-filter: blur(10px);
+  position: sticky; top: 0; z-index: 10;
+}
+
+.ph-title {
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 1.4rem; font-weight: 400; font-style: italic;
+  color: var(--text); letter-spacing: 0.04em;
+}
+.ph-title span { color: var(--gold); font-style: normal; font-weight: 600; }
+
+.ph-right { display: flex; align-items: center; gap: 14px; }
+
+.status-pill {
+  display: flex; align-items: center; gap: 7px;
+  padding: 6px 14px; border-radius: 999px;
+  border: 1px solid var(--border2);
+  font-size: 0.62rem; letter-spacing: 0.12em;
+  color: var(--muted2);
+}
+.status-pill.ready { border-color: rgba(110,201,138,0.3); color: var(--green2); background: rgba(110,201,138,0.06); }
+.status-pill.training { border-color: rgba(201,169,110,0.3); color: var(--gold2); background: rgba(201,169,110,0.06); }
+.status-pill.error { border-color: rgba(201,110,110,0.3); color: var(--red2); }
+
+/* ── Content area ── */
+.content {
+  padding: 36px 40px 60px;
+  flex: 1;
+}
+
+/* ══════════════════ SECTION TABS ══════════════════ */
+.tabs {
+  display: flex; gap: 4px; margin-bottom: 32px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0;
+}
+.tab {
+  font-size: 0.65rem; letter-spacing: 0.18em; text-transform: uppercase;
+  padding: 10px 20px; cursor: pointer; color: var(--muted2);
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+  transition: all 0.2s;
+}
+.tab:hover { color: var(--text); }
+.tab.active { color: var(--gold2); border-bottom-color: var(--gold); }
+
+/* ══════════════════ ARCHITECTURE DIAGRAM ══════════════════ */
+.arch-section {
+  margin-bottom: 28px;
+}
+
+.section-eyebrow {
+  font-size: 0.55rem; letter-spacing: 0.32em; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 20px;
+  display: flex; align-items: center; gap: 14px;
+}
+.section-eyebrow::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+
+.arch-flow {
+  display: flex; align-items: center; gap: 0;
+  overflow-x: auto; padding: 24px 0;
+}
+
+.arch-node {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  flex-shrink: 0;
+}
+
+.arch-box {
+  width: 72px; height: 72px;
+  border-radius: 14px;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  border: 1px solid var(--border2);
+  font-size: 0.6rem; letter-spacing: 0.1em;
+  text-transform: uppercase;
+  position: relative; overflow: hidden;
+  transition: all 0.3s;
+  cursor: default;
+}
+.arch-box::before {
+  content: ''; position: absolute; inset: 0;
+  background: radial-gradient(circle at 50% 0%, var(--node-glow, transparent), transparent 70%);
+  opacity: 0.6;
+}
+
+.arch-box.node-in {
+  --node-glow: rgba(110,159,201,0.3);
+  border-color: rgba(110,159,201,0.3);
+  background: rgba(110,159,201,0.06);
+  color: var(--blue2);
+}
+.arch-box.node-h1 {
+  --node-glow: rgba(201,169,110,0.25);
+  border-color: rgba(201,169,110,0.25);
+  background: rgba(201,169,110,0.05);
+  color: var(--gold2);
+}
+.arch-box.node-h2 {
+  --node-glow: rgba(168,110,201,0.25);
+  border-color: rgba(168,110,201,0.25);
+  background: rgba(168,110,201,0.05);
+  color: #c8a8e8;
+}
+.arch-box.node-h3 {
+  --node-glow: rgba(110,201,138,0.2);
+  border-color: rgba(110,201,138,0.2);
+  background: rgba(110,201,138,0.04);
+  color: var(--green2);
+}
+.arch-box.node-out {
+  --node-glow: rgba(201,110,110,0.25);
+  border-color: rgba(201,110,110,0.25);
+  background: rgba(201,110,110,0.05);
+  color: var(--red2);
+}
+
+.arch-box-num {
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 1.6rem; font-weight: 600;
+  line-height: 1;
+}
+.arch-box-label {
+  font-size: 0.52rem; letter-spacing: 0.12em; opacity: 0.7;
+}
+
+.arch-meta {
+  font-size: 0.58rem; color: var(--muted); letter-spacing: 0.08em;
+  text-align: center;
+}
+
+.arch-arrow {
+  display: flex; align-items: center;
+  padding: 0 6px; flex-shrink: 0;
+}
+.arch-arrow svg { opacity: 0.3; }
+
+/* Animated flowing dot on arrow during training */
+.arch-arrow.flowing .flow-dot {
+  animation: flowdot 1s linear infinite;
+}
+@keyframes flowdot {
+  0%   { offset-distance: 0%; }
+  100% { offset-distance: 100%; }
+}
+
+/* ══════════════════ CONTROLS PANEL ══════════════════ */
+.controls-row {
+  display: flex; align-items: stretch; gap: 16px;
+  margin-bottom: 28px;
+}
+
+.btn-primary {
+  font-family: 'Space Mono', monospace;
+  font-size: 0.65rem; letter-spacing: 0.18em; text-transform: uppercase;
+  padding: 12px 24px; border-radius: 10px;
+  background: var(--gold); color: #06070a;
+  border: none; cursor: pointer;
+  transition: all 0.2s; font-weight: 700;
+  display: flex; align-items: center; gap: 8px;
+  flex-shrink: 0;
+}
+.btn-primary:hover { background: var(--gold2); transform: translateY(-1px); box-shadow: 0 6px 24px rgba(201,169,110,0.25); }
+.btn-primary:disabled { opacity: 0.35; cursor: not-allowed; transform: none; box-shadow: none; }
+
+.btn-ghost {
+  font-family: 'Space Mono', monospace;
+  font-size: 0.65rem; letter-spacing: 0.18em; text-transform: uppercase;
+  padding: 12px 22px; border-radius: 10px;
+  background: transparent; color: var(--muted2);
+  border: 1px solid var(--border2); cursor: pointer;
+  transition: all 0.2s;
+  display: flex; align-items: center; gap: 8px;
+  flex-shrink: 0;
+}
+.btn-ghost:hover { color: var(--blue2); border-color: rgba(110,159,201,0.4); background: rgba(110,159,201,0.05); }
+.btn-ghost:disabled { opacity: 0.3; cursor: not-allowed; }
+
+.btn-danger-ghost {
+  font-family: 'Space Mono', monospace;
+  font-size: 0.65rem; letter-spacing: 0.18em; text-transform: uppercase;
+  padding: 12px 22px; border-radius: 10px;
+  background: transparent; color: var(--muted);
+  border: 1px solid var(--border); cursor: pointer;
+  transition: all 0.2s; flex-shrink: 0;
+}
+.btn-danger-ghost:hover { color: var(--red2); border-color: rgba(201,110,110,0.4); }
+
+/* Training progress bar */
+.progress-wrap {
+  flex: 1; background: var(--surface2);
+  border: 1px solid var(--border2); border-radius: 10px;
+  padding: 12px 16px; min-width: 0;
+  display: none;
+}
+.progress-wrap.show { display: block; }
+
+.progress-top {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-bottom: 8px;
+}
+.progress-epoch { font-size: 0.62rem; color: var(--gold2); letter-spacing: 0.1em; }
+.progress-loss  { font-size: 0.62rem; color: var(--muted2); font-style: italic; }
+
+.progress-track {
+  height: 4px; background: rgba(255,255,255,0.04);
+  border-radius: 999px; overflow: hidden; margin-bottom: 6px;
+}
+.progress-fill {
+  height: 100%; border-radius: 999px; width: 0%;
+  background: linear-gradient(90deg, var(--gold), var(--gold2));
+  box-shadow: 0 0 8px var(--gold);
+  transition: width 0.3s ease;
+}
+
+.loss-log {
+  font-size: 0.58rem; color: var(--muted); letter-spacing: 0.1em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* ══════════════════ FEATURE SLIDERS ══════════════════ */
+.features-section {
+  margin-bottom: 28px;
+}
+
+.features-header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.features-title {
+  font-size: 0.58rem; letter-spacing: 0.28em; text-transform: uppercase; color: var(--muted);
+}
+
+.live-pills {
+  display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px;
+}
+
+.pill {
+  font-size: 0.6rem; padding: 4px 10px; border-radius: 999px;
+  border: 1px solid var(--border2); color: var(--muted2);
+  letter-spacing: 0.06em;
+  transition: all 0.3s;
+}
+.pill.live {
+  border-color: rgba(110,201,138,0.3);
+  color: var(--green2); background: rgba(110,201,138,0.07);
+}
+
+.sliders-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+}
+
+.slider-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 12px; padding: 16px 18px;
+  transition: border-color 0.2s;
+}
+.slider-card:hover { border-color: var(--border2); }
+
+.slider-top {
+  display: flex; justify-content: space-between; align-items: baseline;
+  margin-bottom: 10px;
+}
+.slider-label { font-size: 0.62rem; color: var(--muted2); letter-spacing: 0.1em; }
+.slider-val {
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 1.5rem; font-weight: 600; color: var(--text);
+  line-height: 1;
+}
+.slider-unit { font-size: 0.55rem; color: var(--muted); margin-left: 3px; }
+
+input[type=range] {
+  width: 100%; height: 3px; appearance: none;
+  background: var(--border2); border-radius: 999px;
+  outline: none; cursor: pointer;
+  accent-color: var(--gold);
+}
+input[type=range]::-webkit-slider-thumb {
+  appearance: none; width: 14px; height: 14px;
+  border-radius: 50%; background: var(--gold);
+  box-shadow: 0 0 8px rgba(201,169,110,0.5);
+  transition: transform 0.15s;
+}
+input[type=range]::-webkit-slider-thumb:hover { transform: scale(1.3); }
+
+/* ══════════════════ PREDICTION OUTPUT ══════════════════ */
+
+.pred-section {
+  opacity: 0; transform: translateY(12px);
+  transition: all 0.4s cubic-bezier(.23,1,.32,1);
+  pointer-events: none;
+}
+.pred-section.show { opacity: 1; transform: translateY(0); pointer-events: all; }
+
+.pred-header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 20px;
+}
+
+.pred-title {
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 1.1rem; color: var(--text); letter-spacing: 0.04em;
+  display: flex; align-items: center; gap: 10px;
+}
+.pred-ts { font-size: 0.58rem; color: var(--muted); font-style: normal; font-family: 'Space Mono', monospace; }
+
+.confidence-row {
+  display: flex; align-items: center; gap: 6px;
+}
+.conf-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--border2); transition: all 0.3s;
+}
+.conf-dot.lit { background: var(--gold2); box-shadow: 0 0 6px var(--gold2); }
+.conf-label { font-size: 0.6rem; color: var(--muted); letter-spacing: 0.1em; margin-left: 4px; }
+
+.scores-grid {
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  gap: 14px; margin-bottom: 24px;
+}
+
+.score-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 20px 18px;
+  position: relative; overflow: hidden;
+  transition: border-color 0.3s, transform 0.2s;
+}
+.score-card::before {
+  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+  background: linear-gradient(90deg, transparent, var(--sc, var(--gold)), transparent);
+  opacity: 0.7;
+}
+.score-card:hover { transform: translateY(-2px); border-color: var(--border2); }
+
+.sc-icon { font-size: 1rem; margin-bottom: 10px; display: block; }
+.sc-label {
+  font-size: 0.55rem; letter-spacing: 0.2em; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 8px;
+}
+.sc-value {
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 3rem; font-weight: 600; line-height: 1;
+  color: var(--sc, var(--gold)); margin-bottom: 6px;
+  transition: all 0.4s;
+}
+.sc-bar-track {
+  height: 3px; background: rgba(255,255,255,0.04);
+  border-radius: 999px; overflow: hidden; margin-bottom: 8px;
+}
+.sc-bar-fill {
+  height: 100%; border-radius: 999px;
+  transition: width 0.7s cubic-bezier(.23,1,.32,1); width: 0%;
+}
+.sc-advice { font-size: 0.6rem; color: var(--muted); line-height: 1.5; }
+
+/* Suggestions */
+.sug-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.sug-card {
+  border: 1px solid var(--border); border-radius: 12px;
+  padding: 16px 18px; background: var(--surface);
+  position: relative; overflow: hidden;
+  transition: border-color 0.2s, transform 0.2s;
+}
+.sug-card:hover { transform: translateY(-1px); }
+.sug-card::after {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+  background: var(--sug-border, var(--border2));
+  border-radius: 2px 0 0 2px;
+}
+.sug-card.p-high { --sug-border: var(--red2); border-color: rgba(201,110,110,0.2); }
+.sug-card.p-med  { --sug-border: var(--gold); border-color: rgba(201,169,110,0.2); }
+.sug-card.p-low  { --sug-border: var(--green2); border-color: rgba(110,201,138,0.15); }
+
+.sug-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.sug-icon { font-size: 0.9rem; }
+.sug-cat {
+  font-size: 0.58rem; letter-spacing: 0.2em; text-transform: uppercase;
+  color: var(--muted2);
+}
+.sug-priority {
+  margin-left: auto; font-size: 0.52rem; letter-spacing: 0.12em;
+  text-transform: uppercase; padding: 2px 7px; border-radius: 4px;
+}
+.p-high .sug-priority { color: var(--red2); background: rgba(201,110,110,0.1); }
+.p-med  .sug-priority { color: var(--gold); background: rgba(201,169,110,0.1); }
+.p-low  .sug-priority { color: var(--green2); background: rgba(110,201,138,0.1); }
+
+.sug-text { font-size: 0.7rem; color: var(--muted2); line-height: 1.6; }
+
+/* ══════════════════ PLACEHOLDER ══════════════════ */
+.placeholder {
+  text-align: center; padding: 60px 40px;
+  border: 1px dashed var(--border2); border-radius: 16px;
+  color: var(--muted);
+}
+.placeholder-icon { font-size: 2.5rem; margin-bottom: 16px; opacity: 0.4; }
+.placeholder-title {
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 1.3rem; color: var(--muted2); margin-bottom: 8px; font-style: italic;
+}
+.placeholder-sub { font-size: 0.68rem; line-height: 1.7; }
+.placeholder-sub kbd {
+  display: inline-block; padding: 2px 8px; border-radius: 5px;
+  border: 1px solid var(--border2); color: var(--gold); background: var(--gold-dim);
+  font-family: 'Space Mono', monospace; font-size: 0.65rem;
+}
+
+/* ══════════════════ MOBILE RESPONSIVE ══════════════════ */
+@media (max-width: 860px) {
+  .shell { grid-template-columns: 1fr; }
+  .sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; padding: 16px; border-right: none; border-bottom: 1px solid var(--border); }
+  .brand { padding: 0; border: none; display: flex; align-items: center; gap: 12px; margin-right: auto; }
+  .brand-eye { margin-bottom: 0; }
+  .nav { display: flex; padding: 0; }
+  .nav-group-label { display: none; }
+  .nav-item { padding: 8px 14px; border-left: none; border-bottom: 2px solid transparent; }
+  .nav-item.active { border-bottom-color: var(--gold); border-left: none; }
+  .sidebar-status { display: none; }
+  .content { padding: 24px 20px 50px; }
+  .page-header { padding: 16px 20px; }
+  .scores-grid { grid-template-columns: repeat(2, 1fr); }
+  .controls-row { flex-wrap: wrap; }
+}
+
+@media (max-width: 560px) {
+  .scores-grid { grid-template-columns: 1fr 1fr; }
+  .sliders-grid { grid-template-columns: 1fr; }
+}
+
+/* ══════════════════ ESP32 PANEL ══════════════════ */
+.esp-panel {
+  background: var(--surface); border: 1px solid var(--border2);
+  border-radius: 14px; padding: 24px; margin-bottom: 24px;
+}
+.esp-header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 18px;
+}
+.esp-title {
+  font-size: 0.6rem; letter-spacing: 0.28em; text-transform: uppercase;
+  color: var(--muted); display: flex; align-items: center; gap: 10px;
+}
+.esp-conn-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--muted); flex-shrink: 0;
+  transition: all 0.3s;
+}
+.esp-conn-dot.connected { background: var(--green2); box-shadow: 0 0 10px var(--green2); animation: blink 2s infinite; }
+.esp-conn-dot.error     { background: var(--red2);   box-shadow: 0 0 8px var(--red2); }
+.esp-conn-dot.trying    { background: var(--gold2);  box-shadow: 0 0 8px var(--gold2); animation: blink 0.5s infinite; }
+
+.esp-connect-row {
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.esp-port-select {
+  font-family: 'Space Mono', monospace; font-size: 0.65rem;
+  background: var(--surface2); border: 1px solid var(--border2);
+  color: var(--text); border-radius: 8px; padding: 9px 14px;
+  flex: 1; min-width: 120px; outline: none;
+  cursor: pointer; transition: border-color 0.2s;
+}
+.esp-port-select:focus { border-color: var(--gold); }
+.esp-port-select option { background: var(--surface2); }
+
+.esp-error-msg {
+  font-size: 0.62rem; color: var(--red2); letter-spacing: 0.06em;
+  margin-top: 8px; line-height: 1.5; display: none;
+}
+.esp-error-msg.show { display: block; }
+
+.sensor-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px; margin-top: 16px;
+}
+.sensor-card {
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: 10px; padding: 14px 16px;
+  transition: border-color 0.3s;
+}
+.sensor-card.live { border-color: rgba(110,201,138,0.35); }
+.sensor-icon { font-size: 1rem; margin-bottom: 6px; }
+.sensor-label { font-size: 0.52rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+.sensor-value {
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 2rem; font-weight: 600; color: var(--text); line-height: 1;
+  transition: all 0.4s;
+}
+.sensor-value.updated { color: var(--green2); }
+.sensor-unit { font-size: 0.55rem; color: var(--muted); margin-left: 3px; }
+.sensor-ts { font-size: 0.55rem; color: var(--muted); margin-top: 4px; }
+.sensor-card.dht-err .sensor-value { color: var(--red2); font-size: 1.2rem; }
+
+.apply-btn-row { margin-top: 18px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.apply-note { font-size: 0.6rem; color: var(--muted); letter-spacing: 0.06em; }
+
+/* "LIVE" badge on pill */
+.pill.live::before {
+  content: ''; display: inline-block; width: 6px; height: 6px;
+  border-radius: 50%; background: var(--green2); margin-right: 5px;
+  box-shadow: 0 0 6px var(--green2); animation: blink 1.5s infinite;
+}
+
+/* ══════════════════ IMAGE UPLOAD / REDNESS TAB ══════════════════ */
+.img-layout {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 20px;
+  margin-bottom: 24px;
+}
+@media (max-width: 780px) { .img-layout { grid-template-columns: 1fr; } }
+
+.img-box {
+  background: var(--surface); border: 1px solid var(--border2);
+  border-radius: 14px; overflow: hidden;
+}
+.img-box-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 18px; border-bottom: 1px solid var(--border);
+}
+.img-box-title { font-size: 0.58rem; letter-spacing: 0.22em; text-transform: uppercase; color: var(--muted); }
+.img-body { padding: 18px; }
+
+/* Drop zone */
+.drop-zone {
+  border: 2px dashed var(--border2); border-radius: 12px;
+  padding: 36px 20px; text-align: center; cursor: pointer;
+  transition: border-color 0.2s, background 0.2s;
+  position: relative;
+}
+.drop-zone:hover, .drop-zone.drag-over {
+  border-color: var(--gold); background: var(--gold-dim);
+}
+.drop-zone input[type=file] {
+  position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%;
+}
+.dz-icon { font-size: 2rem; margin-bottom: 10px; opacity: 0.5; }
+.dz-label { font-size: 0.68rem; color: var(--muted2); line-height: 1.7; }
+.dz-label strong { color: var(--gold2); }
+.dz-sub { font-size: 0.58rem; color: var(--muted); margin-top: 4px; }
+
+/* Preview image */
+#img-preview {
+  width: 100%; border-radius: 8px; display: none;
+  max-height: 320px; object-fit: contain; background: #111;
+}
+#img-canvas { display: none; }
+
+/* Redness overlay toggle */
+.overlay-row {
+  display: flex; align-items: center; gap: 10px; margin-top: 12px;
+  font-size: 0.62rem; color: var(--muted2);
+}
+.toggle-switch {
+  position: relative; width: 36px; height: 20px; flex-shrink: 0;
+}
+.toggle-switch input { opacity: 0; width: 0; height: 0; }
+.toggle-track {
+  position: absolute; inset: 0; border-radius: 999px;
+  background: var(--border2); cursor: pointer; transition: background 0.2s;
+}
+.toggle-track::before {
+  content: ''; position: absolute; width: 14px; height: 14px;
+  border-radius: 50%; background: #fff; left: 3px; top: 3px;
+  transition: transform 0.2s;
+}
+.toggle-switch input:checked + .toggle-track { background: var(--gold); }
+.toggle-switch input:checked + .toggle-track::before { transform: translateX(16px); }
+
+/* Redness meter (reused) */
+.redness-meter {
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: 10px; padding: 16px;
+}
+.rm-label { font-size: 0.55rem; letter-spacing: 0.22em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+.rm-value {
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 3.2rem; font-weight: 600; line-height: 1;
+  color: var(--text); transition: color 0.5s;
+}
+.rm-unit { font-size: 0.65rem; color: var(--muted); }
+.rm-track { height: 6px; background: rgba(255,255,255,0.04); border-radius: 999px; overflow: hidden; margin: 10px 0 6px; }
+.rm-fill { height: 100%; border-radius: 999px; width: 0%; transition: width 0.6s cubic-bezier(.23,1,.32,1), background 0.5s; }
+.rm-desc { font-size: 0.62rem; color: var(--muted2); line-height: 1.5; }
+
+/* Region breakdown bars */
+.region-list { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.region-row { display: flex; align-items: center; gap: 10px; }
+.region-name { font-size: 0.58rem; color: var(--muted2); letter-spacing: 0.08em; width: 68px; flex-shrink: 0; }
+.region-track { flex: 1; height: 5px; background: rgba(255,255,255,0.04); border-radius: 999px; overflow: hidden; }
+.region-fill { height: 100%; border-radius: 999px; transition: width 0.7s cubic-bezier(.23,1,.32,1); }
+.region-pct { font-size: 0.6rem; color: var(--muted); width: 32px; text-align: right; }
+
+/* History thumbnails */
+.history-strip {
+  display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px;
+}
+.hist-thumb {
+  position: relative; cursor: pointer;
+}
+.hist-thumb img {
+  width: 52px; height: 52px; border-radius: 6px; object-fit: cover;
+  border: 1px solid var(--border2); transition: border-color 0.2s, transform 0.15s;
+  display: block;
+}
+.hist-thumb:hover img { border-color: var(--gold); transform: scale(1.06); }
+.hist-badge {
+  position: absolute; bottom: 2px; right: 2px;
+  background: rgba(6,7,10,0.8); font-size: 0.5rem; color: var(--text);
+  padding: 1px 4px; border-radius: 3px;
+}
+</style>
+</head>
+<body>
+
+<div class="shell">
+
+  <!-- ══ SIDEBAR ══ -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-eye">✦</div>
+      <div>
+        <div class="brand-name">Skin Neural</div>
+        <div class="brand-sub">Analysis System</div>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <div class="nav-group-label">Analysis</div>
+      <div class="nav-item active" onclick="showTab('ml')">
+        <span class="nicon">◈</span> ML Model
+      </div>
+      <div class="nav-item" onclick="showTab('arch')">
+        <span class="nicon">⬡</span> Architecture
+      </div>
+
+      <div class="nav-group-label" style="margin-top:16px">Input</div>
+      <div class="nav-item" onclick="showTab('sliders')">
+        <span class="nicon">⊟</span> Feature Inputs
+      </div>
+      <div class="nav-item" onclick="showTab('esp32')">
+        <span class="nicon">🔌</span> ESP32 Sensor
+      </div>
+      <div class="nav-item" onclick="showTab('camera')">
+        <span class="nicon">🖼</span> Image Redness
+      </div>
+    </nav>
+
+    <div class="sidebar-status">
+      <div class="ss-label">Model Status</div>
+      <div class="ss-row">
+        <div class="ss-dot" id="sb-dot"></div>
+        <span id="sb-status-text">Not trained</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ══ MAIN ══ -->
+  <div class="main">
+
+    <!-- Page header -->
+    <header class="page-header">
+      <div class="ph-title">
+        On-Device <span>ML</span> Skin Analysis
+      </div>
+      <div class="ph-right">
+        <div class="status-pill" id="header-status-pill">
+          <div class="ss-dot" id="hdr-dot"></div>
+          <span id="hdr-status">Not Trained</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Content -->
+    <div class="content">
+
+      <!-- TABS -->
+      <div class="tabs">
+        <div class="tab active" id="tab-ml" onclick="showTab('ml')">Neural Prediction</div>
+        <div class="tab" id="tab-arch" onclick="showTab('arch')">Architecture</div>
+        <div class="tab" id="tab-sliders" onclick="showTab('sliders')">Feature Inputs</div>
+        <div class="tab" id="tab-esp32" onclick="showTab('esp32')">🔌 ESP32</div>
+        <div class="tab" id="tab-camera" onclick="showTab('camera')">🖼 Redness</div>
+      </div>
+
+      <!-- ═══ TAB: ML Prediction ═══ -->
+      <div id="view-ml">
+
+        <!-- Controls -->
+        <div class="controls-row">
+          <button class="btn-primary" id="btn-train" onclick="mlTrain()">
+            <span>⚡</span> Train Model
+          </button>
+          <button class="btn-ghost" id="btn-predict" onclick="mlPredict()" disabled>
+            <span>◈</span> Predict Now
+          </button>
+          <button class="btn-danger-ghost" onclick="mlReset()">↺ Reset</button>
+
+          <!-- Training progress -->
+          <div class="progress-wrap" id="progress-wrap">
+            <div class="progress-top">
+              <span class="progress-epoch" id="prog-epoch">Epoch 0 / 80</span>
+              <span class="progress-loss"  id="prog-loss">Loss: —</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="prog-fill"></div>
+            </div>
+            <div class="loss-log" id="loss-log"></div>
+          </div>
+        </div>
+
+        <!-- Placeholder (shown when not trained) -->
+        <div class="placeholder" id="placeholder">
+          <div class="placeholder-icon">◈</div>
+          <div class="placeholder-title">Neural network awaiting training</div>
+          <div class="placeholder-sub">
+            Press <kbd>Train Model</kbd> to generate 600 synthetic skin samples<br>
+            and train a 4-layer TensorFlow.js network fully in-browser.<br>
+            No internet. No server. No data leaves your device.
+          </div>
+        </div>
+
+        <!-- Prediction output -->
+        <div class="pred-section" id="pred-section">
+
+          <div class="pred-header">
+            <div class="pred-title">
+              Prediction Output
+              <span class="pred-ts" id="pred-ts"></span>
+            </div>
+            <div class="confidence-row" id="conf-row"></div>
+          </div>
+
+          <!-- Score cards -->
+          <div class="scores-grid" id="scores-grid">
+            <!-- filled by JS -->
+          </div>
+
+          <!-- Suggestions -->
+          <div class="section-eyebrow">ML-Derived Care Suggestions</div>
+          <div class="sug-grid" id="sug-grid">
+            <!-- filled by JS -->
+          </div>
+
+        </div>
+
+      </div>
+
+      <!-- ═══ TAB: Architecture ═══ -->
+      <div id="view-arch" style="display:none">
+
+        <div class="section-eyebrow">Network Architecture</div>
+
+        <div class="arch-flow" id="arch-flow">
+
+          <div class="arch-node">
+            <div class="arch-box node-in">
+              <div class="arch-box-num">5</div>
+              <div class="arch-box-label">Input</div>
+            </div>
+            <div class="arch-meta">Features</div>
+          </div>
+
+          <div class="arch-arrow">
+            <svg width="30" height="12" viewBox="0 0 30 12">
+              <path d="M0 6 H24 M20 2 L28 6 L20 10" stroke="var(--muted)" stroke-width="1.5" fill="none"/>
+            </svg>
+          </div>
+
+          <div class="arch-node">
+            <div class="arch-box node-h1">
+              <div class="arch-box-num">32</div>
+              <div class="arch-box-label">Dense</div>
+            </div>
+            <div class="arch-meta">ReLU + Dropout</div>
+          </div>
+
+          <div class="arch-arrow">
+            <svg width="30" height="12" viewBox="0 0 30 12">
+              <path d="M0 6 H24 M20 2 L28 6 L20 10" stroke="var(--muted)" stroke-width="1.5" fill="none"/>
+            </svg>
+          </div>
+
+          <div class="arch-node">
+            <div class="arch-box node-h2">
+              <div class="arch-box-num">16</div>
+              <div class="arch-box-label">Dense</div>
+            </div>
+            <div class="arch-meta">ReLU + Dropout</div>
+          </div>
+
+          <div class="arch-arrow">
+            <svg width="30" height="12" viewBox="0 0 30 12">
+              <path d="M0 6 H24 M20 2 L28 6 L20 10" stroke="var(--muted)" stroke-width="1.5" fill="none"/>
+            </svg>
+          </div>
+
+          <div class="arch-node">
+            <div class="arch-box node-h3">
+              <div class="arch-box-num">8</div>
+              <div class="arch-box-label">Dense</div>
+            </div>
+            <div class="arch-meta">ReLU</div>
+          </div>
+
+          <div class="arch-arrow">
+            <svg width="30" height="12" viewBox="0 0 30 12">
+              <path d="M0 6 H24 M20 2 L28 6 L20 10" stroke="var(--muted)" stroke-width="1.5" fill="none"/>
+            </svg>
+          </div>
+
+          <div class="arch-node">
+            <div class="arch-box node-out">
+              <div class="arch-box-num">4</div>
+              <div class="arch-box-label">Output</div>
+            </div>
+            <div class="arch-meta">Sigmoid scores</div>
+          </div>
+
+        </div>
+
+        <!-- Input features legend -->
+        <div class="section-eyebrow" style="margin-top:32px">Input Features</div>
+        <div class="sliders-grid" style="margin-bottom:28px">
+          <div class="slider-card">
+            <div class="slider-top">
+              <span class="slider-label">🌡 Temperature</span>
+              <span style="font-size:0.58rem;color:var(--muted)">15 – 45 °C</span>
+            </div>
+            <div style="font-size:0.65rem;color:var(--muted2);line-height:1.6">Ambient / skin-surface temperature. Higher values increase heat stress and sebum activity.</div>
+          </div>
+          <div class="slider-card">
+            <div class="slider-top">
+              <span class="slider-label">💧 Humidity</span>
+              <span style="font-size:0.58rem;color:var(--muted)">0 – 100 %</span>
+            </div>
+            <div style="font-size:0.65rem;color:var(--muted2);line-height:1.6">Relative ambient humidity. Low values accelerate transepidermal water loss.</div>
+          </div>
+          <div class="slider-card">
+            <div class="slider-top">
+              <span class="slider-label">🩺 Skin Moisture</span>
+              <span style="font-size:0.58rem;color:var(--muted)">0 – 100 %</span>
+            </div>
+            <div style="font-size:0.65rem;color:var(--muted2);line-height:1.6">Direct skin-surface moisture reading from capacitive sensor on GPIO 34.</div>
+          </div>
+          <div class="slider-card">
+            <div class="slider-top">
+              <span class="slider-label">🏷 Skin Type</span>
+              <span style="font-size:0.58rem;color:var(--muted)">0 · 1 · 2</span>
+            </div>
+            <div style="font-size:0.65rem;color:var(--muted2);line-height:1.6">0 = Dry, 1 = Normal, 2 = Oily — derived from moisture percentage thresholds.</div>
+          </div>
+          <div class="slider-card">
+            <div class="slider-top">
+              <span class="slider-label">🔴 Redness</span>
+              <span style="font-size:0.58rem;color:var(--muted)">0 – 80 %</span>
+            </div>
+            <div style="font-size:0.65rem;color:var(--muted2);line-height:1.6">Pixel-level redness percentage from the visual redness analyzer module.</div>
+          </div>
+        </div>
+
+        <!-- Output legend -->
+        <div class="section-eyebrow">Output Scores (× 100, sigmoid)</div>
+        <div class="sliders-grid">
+          <div class="slider-card" style="--sc:var(--blue2)">
+            <div class="slider-top"><span class="slider-label" style="color:var(--blue2)">💧 Hydration Score</span></div>
+            <div style="font-size:0.65rem;color:var(--muted2);line-height:1.6">Composite of skin moisture × 0.6 + ambient humidity × 0.4.</div>
+          </div>
+          <div class="slider-card">
+            <div class="slider-top"><span class="slider-label" style="color:#c8a8e8">🛡 Barrier Integrity</span></div>
+            <div style="font-size:0.65rem;color:var(--muted2);line-height:1.6">Penalised by moisture deviation, humidity deviation, and excess heat.</div>
+          </div>
+          <div class="slider-card">
+            <div class="slider-top"><span class="slider-label" style="color:var(--warn)">🔥 Heat Stress</span></div>
+            <div style="font-size:0.65rem;color:var(--muted2);line-height:1.6">Steadman apparent-temperature formula adapted for skin surface.</div>
+          </div>
+          <div class="slider-card">
+            <div class="slider-top"><span class="slider-label" style="color:var(--green2)">🩺 Overall Health</span></div>
+            <div style="font-size:0.65rem;color:var(--muted2);line-height:1.6">Weighted: Hydration 30% · Barrier 30% · Heat 20% · Sebum 10% · Redness 10%.</div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- ═══ TAB: Sliders ═══ -->
+      <div id="view-sliders" style="display:none">
+
+        <div class="features-header">
+          <div class="features-title">Input Features — Adjust manually or auto-fill from sensor</div>
+        </div>
+
+        <div class="live-pills">
+          <span class="pill" id="pill-temp">🌡 Temp: --</span>
+          <span class="pill" id="pill-hum">💧 Hum: --</span>
+          <span class="pill" id="pill-moist">🩺 Moisture: --</span>
+          <span class="pill" id="pill-type">🏷 Type: --</span>
+          <span class="pill" id="pill-red">🔴 Redness: --</span>
+        </div>
+
+        <div class="sliders-grid">
+
+          <div class="slider-card">
+            <div class="slider-top">
+              <span class="slider-label">🌡 Temperature</span>
+              <span class="slider-val"><span id="v-temp">28</span><span class="slider-unit">°C</span></span>
+            </div>
+            <input type="range" id="s-temp" min="15" max="45" value="28" step="0.5" oninput="syncSlider('temp')">
+          </div>
+
+          <div class="slider-card">
+            <div class="slider-top">
+              <span class="slider-label">💧 Humidity</span>
+              <span class="slider-val"><span id="v-hum">55</span><span class="slider-unit">%</span></span>
+            </div>
+            <input type="range" id="s-hum" min="0" max="100" value="55" step="1" oninput="syncSlider('hum')">
+          </div>
+
+          <div class="slider-card">
+            <div class="slider-top">
+              <span class="slider-label">🩺 Skin Moisture</span>
+              <span class="slider-val"><span id="v-moist">40</span><span class="slider-unit">%</span></span>
+            </div>
+            <input type="range" id="s-moist" min="0" max="100" value="40" step="1" oninput="syncSlider('moist')">
+          </div>
+
+          <div class="slider-card">
+            <div class="slider-top">
+              <span class="slider-label">🏷 Skin Type</span>
+              <span class="slider-val"><span id="v-type-text">Normal</span></span>
+            </div>
+            <input type="range" id="s-type" min="0" max="2" value="1" step="1" oninput="syncSlider('type')">
+            <div style="display:flex;justify-content:space-between;margin-top:6px;font-size:0.55rem;color:var(--muted)">
+              <span>Dry</span><span>Normal</span><span>Oily</span>
+            </div>
+          </div>
+
+          <div class="slider-card">
+            <div class="slider-top">
+              <span class="slider-label">🔴 Redness</span>
+              <span class="slider-val"><span id="v-red">0</span><span class="slider-unit">%</span></span>
+            </div>
+            <input type="range" id="s-red" min="0" max="80" value="0" step="1" oninput="syncSlider('red')">
+          </div>
+
+        </div>
+
+        <div style="margin-top:20px;display:flex;gap:12px;flex-wrap:wrap">
+          <button class="btn-primary" id="btn-train2" onclick="mlTrain()">⚡ Train Model</button>
+          <button class="btn-ghost" id="btn-predict2" onclick="mlPredict()" disabled>◈ Predict Now</button>
+        </div>
+
+      </div>
+
+      <!-- ═══ TAB: ESP32 Serial Sensor ═══ -->
+      <div id="view-esp32" style="display:none">
+
+        <div class="section-eyebrow">ESP32 · Serial Bridge · COM7</div>
+
+        <!-- Connection panel -->
+        <div class="esp-panel">
+          <div class="esp-header">
+            <div class="esp-title">
+              <div class="esp-conn-dot" id="esp-dot"></div>
+              <span id="esp-status-text">Disconnected</span>
+            </div>
+            <div style="font-size:0.58rem;color:var(--muted)">Bridge: localhost:8765</div>
+          </div>
+
+          <div class="esp-connect-row">
+            <select class="esp-port-select" id="esp-port-select">
+              <option value="COM7">COM7 (default)</option>
+            </select>
+            <button class="btn-ghost" id="btn-refresh-ports" onclick="espRefreshPorts()" style="padding:9px 16px;font-size:0.62rem">↺ Refresh</button>
+            <button class="btn-primary" id="btn-connect" onclick="espConnect()" style="padding:9px 18px;font-size:0.62rem">⚡ Connect</button>
+            <button class="btn-ghost" id="btn-disconnect" onclick="espDisconnect()" style="padding:9px 16px;font-size:0.62rem;display:none">■ Stop</button>
+          </div>
+
+          <div class="esp-error-msg" id="esp-error"></div>
+
+          <div style="font-size:0.6rem;color:var(--muted);line-height:1.8;margin-top:4px">
+            ① Run <code style="color:var(--gold2);background:rgba(201,169,110,0.1);padding:1px 6px;border-radius:4px">python serial_bridge.py</code> first &nbsp;·&nbsp;
+            ② Close Arduino IDE Serial Monitor &nbsp;·&nbsp;
+            ③ Click Connect
+          </div>
+        </div>
+
+        <!-- Live sensor cards -->
+        <div class="sensor-grid">
+          <div class="sensor-card" id="sc-temp">
+            <div class="sensor-icon">🌡</div>
+            <div class="sensor-label">Temperature</div>
+            <div class="sensor-value" id="sv-temp">--<span class="sensor-unit">°C</span></div>
+          </div>
+          <div class="sensor-card" id="sc-hum">
+            <div class="sensor-icon">💧</div>
+            <div class="sensor-label">Humidity</div>
+            <div class="sensor-value" id="sv-hum">--<span class="sensor-unit">%</span></div>
+          </div>
+          <div class="sensor-card" id="sc-moist">
+            <div class="sensor-icon">🩺</div>
+            <div class="sensor-label">Skin Moisture</div>
+            <div class="sensor-value" id="sv-moist">--<span class="sensor-unit">%</span></div>
+          </div>
+          <div class="sensor-card" id="sc-raw">
+            <div class="sensor-icon">📡</div>
+            <div class="sensor-label">Moisture Raw</div>
+            <div class="sensor-value" id="sv-raw">--<span class="sensor-unit">ADC</span></div>
+          </div>
+          <div class="sensor-card" id="sc-type">
+            <div class="sensor-icon">🏷</div>
+            <div class="sensor-label">Skin Type</div>
+            <div class="sensor-value" id="sv-type" style="font-size:1.4rem">--</div>
+          </div>
+          <div class="sensor-card" id="sc-ts">
+            <div class="sensor-icon">⏱</div>
+            <div class="sensor-label">Last Update</div>
+            <div class="sensor-value" id="sv-ts" style="font-size:1.2rem">--</div>
+          </div>
+        </div>
+
+        <div style="margin-top:20px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <button class="btn-primary" id="btn-apply-sensor" onclick="espApplyToSliders()" disabled>
+            ↳ Apply to Feature Inputs
+          </button>
+          <button class="btn-ghost" id="btn-apply-predict" onclick="espApplyAndPredict()" disabled>
+            ◈ Apply + Predict
+          </button>
+          <span style="font-size:0.6rem;color:var(--muted)" id="apply-note">Connect sensor to enable</span>
+        </div>
+
+      </div><!-- /view-esp32 -->
+
+      <!-- ═══ TAB: Camera Redness Analyzer ═══ -->
+      <div id="view-camera" style="display:none">
+
+        <div class="section-eyebrow">Image Redness Analyzer · Upload from Device</div>
+
+        <div class="img-layout">
+
+          <!-- Left: Upload + preview -->
+          <div class="img-box">
+            <div class="img-box-header">
+              <div class="img-box-title">Upload Image</div>
+              <button class="btn-ghost" id="btn-img-clear" onclick="imgClear()" style="padding:5px 12px;font-size:0.58rem;display:none">↺ Clear</button>
+            </div>
+            <div class="img-body">
+
+              <!-- Drop zone -->
+              <div class="drop-zone" id="drop-zone">
+                <input type="file" id="img-file-input" accept="image/*" onchange="imgLoad(event)">
+                <div class="dz-icon">🖼</div>
+                <div class="dz-label"><strong>Click to browse</strong> or drag & drop</div>
+                <div class="dz-sub">JPG · PNG · WEBP · BMP · up to 20 MB</div>
+              </div>
+
+              <!-- Preview -->
+              <div style="position:relative;margin-top:14px">
+                <img id="img-preview" alt="Skin preview" style="width:100%;border-radius:8px;display:none;max-height:300px;object-fit:contain;background:#111"/>
+                <canvas id="img-canvas" style="display:none"></canvas>
+                <canvas id="img-overlay-canvas" style="display:none;position:absolute;inset:0;width:100%;height:100%;border-radius:8px;opacity:0.55"></canvas>
+              </div>
+
+              <!-- Overlay toggle -->
+              <div class="overlay-row" id="overlay-row" style="display:none">
+                <label class="toggle-switch">
+                  <input type="checkbox" id="overlay-toggle" onchange="imgToggleOverlay()">
+                  <div class="toggle-track"></div>
+                </label>
+                <span>Show redness heatmap overlay</span>
+              </div>
+
+              <!-- File info -->
+              <div style="margin-top:10px;font-size:0.58rem;color:var(--muted);display:none" id="img-file-info"></div>
+
+            </div>
+          </div>
+
+          <!-- Right: Redness score + breakdown + history -->
+          <div style="display:flex;flex-direction:column;gap:16px">
+
+            <!-- Score card -->
+            <div class="img-box">
+              <div class="img-box-header">
+                <div class="img-box-title">Redness Score</div>
+                <div style="font-size:0.58rem;color:var(--muted)" id="img-pixel-info">—</div>
+              </div>
+              <div class="img-body">
+                <div class="redness-meter">
+                  <div class="rm-label">Overall Redness</div>
+                  <div class="rm-value" id="rm-value">--<span class="rm-unit">%</span></div>
+                  <div class="rm-track"><div class="rm-fill" id="rm-fill"></div></div>
+                  <div class="rm-desc" id="rm-desc">Upload a skin image to begin analysis</div>
+                </div>
+
+                <!-- Region breakdown -->
+                <div class="region-list" id="region-list" style="display:none">
+                  <div style="font-size:0.55rem;letter-spacing:0.2em;text-transform:uppercase;color:var(--muted);margin-bottom:2px">Region Breakdown</div>
+                  <div class="region-row"><span class="region-name">Top</span><div class="region-track"><div class="region-fill" id="rf-top"></div></div><span class="region-pct" id="rp-top">0%</span></div>
+                  <div class="region-row"><span class="region-name">Middle</span><div class="region-track"><div class="region-fill" id="rf-mid"></div></div><span class="region-pct" id="rp-mid">0%</span></div>
+                  <div class="region-row"><span class="region-name">Bottom</span><div class="region-track"><div class="region-fill" id="rf-bot"></div></div><span class="region-pct" id="rp-bot">0%</span></div>
+                  <div class="region-row"><span class="region-name">Left</span><div class="region-track"><div class="region-fill" id="rf-left"></div></div><span class="region-pct" id="rp-left">0%</span></div>
+                  <div class="region-row"><span class="region-name">Right</span><div class="region-track"><div class="region-fill" id="rf-right"></div></div><span class="region-pct" id="rp-right">0%</span></div>
+                </div>
+
+                <div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap">
+                  <button class="btn-primary" id="btn-redness-apply" onclick="rednessApply()" disabled style="font-size:0.62rem;padding:9px 16px">
+                    ↳ Apply Redness to Model
+                  </button>
+                  <button class="btn-ghost" id="btn-redness-predict" onclick="rednessApplyAndPredict()" disabled style="font-size:0.62rem;padding:9px 16px">
+                    ◈ Apply + Predict
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Image history -->
+            <div class="img-box">
+              <div class="img-box-header">
+                <div class="img-box-title">Recent Images</div>
+                <button onclick="imgClearHistory()" style="background:none;border:none;cursor:pointer;font-size:0.58rem;color:var(--muted);letter-spacing:0.1em">↺ Clear</button>
+              </div>
+              <div class="img-body" style="padding:14px">
+                <div class="history-strip" id="img-history-strip">
+                  <div style="font-size:0.6rem;color:var(--muted)">No images analysed yet</div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+      </div><!-- /view-camera -->
+
+    </div><!-- /content -->
+  </div><!-- /main -->
+
+<!-- ═══ TAB: ESP32 Sensor ═══ (injected outside shell for portal, but we just append below) -->
+</div><!-- /shell -->
+
+<script>
+/* ══════════════════════════════════════════════
+   INLINED ML MODEL (from ml_model.js)
+══════════════════════════════════════════════ */
+const SkinML = (() => {
+  let _model = null, _trained = false, _min = null, _max = null;
+  const EPOCHS = 80, BATCH_SIZE = 32, N_SAMPLES = 600;
+
+  function _generateData() {
+    const X = [], Y = [];
+    const clamp = (v,a,b) => Math.min(b, Math.max(a, v));
+    for (let i = 0; i < N_SAMPLES; i++) {
+      const temp    = 15  + Math.random() * 30;
+      const hum     = 10  + Math.random() * 90;
+      const moist   =  0  + Math.random() * 100;
+      const typeRaw = Math.floor(Math.random() * 3);
+      const redness =  0  + Math.random() * 80;
+      const hydration  = clamp(moist * 0.6 + hum * 0.4, 0, 100);
+      const e          = (hum / 100) * 0.6105 * Math.exp(17.27 * temp / (temp + 237.3));
+      const apparentT  = temp + 0.33 * e - 4.0;
+      const heatStress = clamp((apparentT - 20) / 25 * 100, 0, 100);
+      const mDev    = Math.abs(moist - 50) / 50;
+      const hDev    = Math.abs(hum   - 50) / 50;
+      const barrier = clamp(100 - (mDev * 45 + hDev * 35 + (temp > 35 ? (temp - 35) * 2 : 0)), 0, 100);
+      const sebum   = clamp((temp - 15) / 25 * 50 + moist * 0.5, 0, 100);
+      const health  = clamp(hydration * 0.30 + barrier * 0.30 + (100 - heatStress) * 0.20 + (100 - Math.abs(sebum - 40)) * 0.10 + (100 - redness) * 0.10, 0, 100);
+      const j = () => (Math.random() - 0.5) * 4;
+      X.push([temp, hum, moist, typeRaw, redness]);
+      Y.push([clamp(hydration+j(),0,100), clamp(barrier+j(),0,100), clamp(heatStress+j(),0,100), clamp(health+j(),0,100)]);
+    }
+    return { X, Y };
+  }
+
+  function _normaliseAll(X) {
+    const nF = X[0].length;
+    const mins = Array(nF).fill(Infinity), maxs = Array(nF).fill(-Infinity);
+    X.forEach(row => row.forEach((v,j) => { if(v<mins[j])mins[j]=v; if(v>maxs[j])maxs[j]=v; }));
+    _min = mins; _max = maxs;
+    return X.map(row => _normaliseRow(row));
+  }
+
+  function _normaliseRow(row) {
+    return row.map((v,j) => _max[j]===_min[j] ? 0 : Math.min(1,Math.max(0,(v-_min[j])/(_max[j]-_min[j]))));
+  }
+
+  function _buildModel() {
+    const m = tf.sequential();
+    m.add(tf.layers.dense({ inputShape:[5], units:32, activation:'relu', kernelInitializer:'glorotUniform', kernelRegularizer:tf.regularizers.l2({l2:1e-4}) }));
+    m.add(tf.layers.dropout({ rate:0.1 }));
+    m.add(tf.layers.dense({ units:16, activation:'relu', kernelRegularizer:tf.regularizers.l2({l2:1e-4}) }));
+    m.add(tf.layers.dropout({ rate:0.1 }));
+    m.add(tf.layers.dense({ units:8, activation:'relu' }));
+    m.add(tf.layers.dense({ units:4, activation:'sigmoid' }));
+    m.compile({ optimizer:tf.train.adam(0.005), loss:'meanSquaredError', metrics:['mae'] });
+    return m;
+  }
+
+  function _buildSuggestions({ hydration, barrier, stress, health, skinType, redness, humidity }) {
+    const S = [];
+    if (hydration < 30) S.push({ priority:'high', icon:'💧', category:'Hydration', text:'Critical dehydration — apply hyaluronic acid serum immediately and drink 500 ml water. Avoid all exfoliants today.' });
+    else if (hydration < 55) S.push({ priority:'med', icon:'🥤', category:'Hydration', text:'Mildly dehydrated — use a ceramide-rich moisturiser morning and night. Increase daily water intake.' });
+    else if (hydration > 80) S.push({ priority:'low', icon:'✅', category:'Hydration', text:'Excellent hydration. Maintain your current routine.' });
+    if (barrier < 35) S.push({ priority:'high', icon:'🛡', category:'Barrier', text:'Barrier compromised — stop all actives (retinol, AHAs, vitamin C). Use only fragrance-free cleanser + ceramide repair cream.' });
+    else if (barrier < 55) S.push({ priority:'med', icon:'🔰', category:'Barrier', text:'Barrier weakened — reduce actives to 2× per week. Add a panthenol or colloidal oatmeal serum.' });
+    if (stress > 65) S.push({ priority:'high', icon:'🧊', category:'Heat Stress', text:'High heat stress — SPF 50+, cooling facial mist (rose water). Avoid heavy occlusive creams.' });
+    else if (stress > 40) S.push({ priority:'med', icon:'🌤', category:'Heat Stress', text:'Moderate heat stress — reapply SPF 30+ every 2 hours outdoors.' });
+    if (redness >= 40) S.push({ priority:'high', icon:'🔴', category:'Redness', text:'Significant redness — avoid hot water, exfoliants, spicy food. Apply cica cream or aloe vera gel.' });
+    else if (redness >= 20) S.push({ priority:'med', icon:'🌸', category:'Redness', text:'Mild redness — niacinamide, azelaic acid, or green tea serum can help reduce inflammation.' });
+    if (skinType === 'DRY') S.push({ priority:'med', icon:'🌿', category:'Skin Type', text:'Dry skin today — cream-based cleanser, avoid hot water, alcohol toners, and foaming washes.' });
+    else if (skinType === 'OILY') S.push({ priority:'med', icon:'🧴', category:'Skin Type', text:'Oily skin — clay mask 1–2× per week. Salicylic acid (BHA) cleanser controls sebum without stripping.' });
+    if (humidity < 30) S.push({ priority:'med', icon:'💨', category:'Environment', text:'Very dry air — use a room humidifier. Apply occlusive moisturiser (shea butter / petrolatum) at night.' });
+    else if (humidity > 75) S.push({ priority:'low', icon:'🌬', category:'Environment', text:'High humidity — keep skin clean and oil-free to prevent pore clogging and bacterial buildup.' });
+    if (health >= 80) S.push({ priority:'low', icon:'🌟', category:'Overall', text:'Skin health is excellent! Continue your routine and stay hydrated.' });
+    if (S.length === 0) S.push({ priority:'low', icon:'💚', category:'Overall', text:'All metrics look balanced — your skin is in a healthy state right now.' });
+    const order = { high:0, med:1, low:2 };
+    return S.sort((a,b) => order[a.priority] - order[b.priority]);
+  }
+
+  function _confidence(temp, hum, moist) {
+    const raw = 100 - Math.abs(moist-50)*0.30 - Math.abs(hum-50)*0.15 - Math.max(0,temp-38)*2.0;
+    return Math.min(98, Math.max(55, Math.round(raw)));
+  }
+
+  let onEpoch = () => {};
+
+  async function train() {
+    if (_model) { _model.dispose(); _model = null; }
+    _trained = false;
+    await tf.ready();
+    const { X, Y } = _generateData();
+    const Xn = _normaliseAll(X);
+    _model = _buildModel();
+    const xT = tf.tensor2d(Xn);
+    const yT = tf.tensor2d(Y.map(row => row.map(v => v/100)));
+    await _model.fit(xT, yT, {
+      epochs: EPOCHS, batchSize: BATCH_SIZE, validationSplit: 0.15, shuffle: true,
+      callbacks: { onEpochEnd: async (epoch, logs) => { onEpoch(epoch+1,EPOCHS,logs.loss,logs.val_loss??null); await tf.nextFrame(); } }
+    });
+    xT.dispose(); yT.dispose();
+    _trained = true;
+  }
+
+  async function predict(inputs) {
+    if (!_trained || !_model) throw new Error('Model not trained. Call SkinML.train() first.');
+    const typeMap = { DRY:0, NORMAL:1, OILY:2 };
+    const typeCode = typeof inputs.skin_type==='string' ? (typeMap[inputs.skin_type.toUpperCase()]??1) : (inputs.skin_type??1);
+    const skinLabels = ['DRY','NORMAL','OILY'];
+    const skinType = skinLabels[typeCode] ?? 'NORMAL';
+    const temp=inputs.temperature??28, hum=inputs.humidity??55, moist=inputs.skin_moisture??40, redness=inputs.redness??0;
+    const row=[temp,hum,moist,typeCode,redness], norm=_normaliseRow(row);
+    const tensor=tf.tensor2d([norm]), pred=_model.predict(tensor);
+    const raw=Array.from(await pred.data());
+    tensor.dispose(); pred.dispose();
+    const [hydration,barrier,stress,health]=raw.map(v=>Math.round(v*100));
+    const confidence=_confidence(temp,hum,moist);
+    const suggestions=_buildSuggestions({hydration,barrier,stress,health,skinType,redness,humidity:hum});
+    return {hydration,barrier,stress,health,confidence,skinType,suggestions};
+  }
+
+  function reset() {
+    if (_model) { _model.dispose(); _model=null; }
+    _trained=false; _min=null; _max=null;
+  }
+
+  return {
+    get isTrained() { return _trained; },
+    set onEpoch(fn) { onEpoch=fn; },
+    get onEpoch()   { return onEpoch; },
+    train, predict, reset, _generateData, _buildSuggestions,
+  };
+})();
+
+
+/* ══════════════════════════════════════════════
+   UI LOGIC
+══════════════════════════════════════════════ */
+
+// Tab switching
+function showTab(tab) {
+  ['ml','arch','sliders','esp32','camera'].forEach(t => {
+    const v = document.getElementById('view-'+t);
+    if (v) v.style.display = t===tab ? '' : 'none';
+    const el = document.getElementById('tab-'+t);
+    if (el) el.classList.toggle('active', t===tab);
+  });
+  // Sync nav
+  const navTabs = ['ml','arch','sliders','esp32','camera'];
+  document.querySelectorAll('.nav-item').forEach((el,i) => {
+    el.classList.toggle('active', navTabs[i] === tab);
+  });
+  if (tab === 'camera') camDrawHistory();
+}
+
+// Status update helpers
+function setStatus(state) {
+  const dot  = document.getElementById('sb-dot');
+  const text = document.getElementById('sb-status-text');
+  const hDot = document.getElementById('hdr-dot');
+  const hTxt = document.getElementById('hdr-status');
+  const pill = document.getElementById('header-status-pill');
+
+  dot.className = 'ss-dot';
+  hDot.className = 'ss-dot';
+  pill.className = 'status-pill';
+
+  if (state === 'trained') {
+    dot.classList.add('trained');
+    hDot.classList.add('trained');
+    pill.classList.add('ready');
+    text.textContent = 'Trained · Ready';
+    hTxt.textContent = '✓ Trained · Ready';
+  } else if (state === 'training') {
+    dot.classList.add('training');
+    hDot.classList.add('training');
+    pill.classList.add('training');
+    text.textContent = 'Training…';
+    hTxt.textContent = '⟳ Training…';
+  } else if (state === 'error') {
+    dot.classList.add('error');
+    text.textContent = 'Error';
+    hTxt.textContent = '✗ Error';
+  } else {
+    text.textContent = 'Not trained';
+    hTxt.textContent = 'Not Trained';
+  }
+}
+
+// Wire SkinML progress callback
+SkinML.onEpoch = (epoch, total, loss, valLoss) => {
+  const pct = Math.round((epoch / total) * 100);
+  document.getElementById('prog-fill').style.width  = pct + '%';
+  document.getElementById('prog-epoch').textContent = `Epoch ${epoch} / ${total}`;
+  document.getElementById('prog-loss').textContent  =
+    `Loss: ${loss.toFixed(4)}${valLoss!=null ? '  ·  Val: '+valLoss.toFixed(4) : ''}`;
+  const log = document.getElementById('loss-log');
+  const vals = (log.textContent + '  ' + loss.toFixed(4)).split('  ').filter(Boolean);
+  log.textContent = vals.slice(-10).join('  ');
+};
+
+async function mlTrain() {
+  document.getElementById('btn-train').disabled  = true;
+  document.getElementById('btn-train2').disabled = true;
+  document.getElementById('btn-predict').disabled  = true;
+  document.getElementById('btn-predict2').disabled = true;
+  document.getElementById('progress-wrap').classList.add('show');
+  document.getElementById('placeholder').style.display = '';
+  document.getElementById('pred-section').classList.remove('show');
+  document.getElementById('prog-fill').style.width = '0%';
+  document.getElementById('loss-log').textContent = '';
+
+  const ph = document.getElementById('placeholder');
+  ph.querySelector('.placeholder-title').textContent = 'Training neural network…';
+  ph.querySelector('.placeholder-sub').innerHTML = 'Generating 600 synthetic skin samples and optimising weights.<br>This takes a few seconds — the model runs entirely in your browser.';
+
+  setStatus('training');
+
+  try {
+    await SkinML.train();
+    setStatus('trained');
+    document.getElementById('btn-predict').disabled  = false;
+    document.getElementById('btn-predict2').disabled = false;
+    ph.querySelector('.placeholder-title').textContent = 'Model trained — ready to predict';
+    ph.querySelector('.placeholder-sub').innerHTML = 'Press <kbd>Predict Now</kbd> to run inference, or adjust the sliders in the Feature Inputs tab first.';
+  } catch (err) {
+    setStatus('error');
+    ph.querySelector('.placeholder-title').textContent = 'Training failed';
+    ph.querySelector('.placeholder-sub').textContent = err.message;
+  }
+
+  document.getElementById('btn-train').disabled  = false;
+  document.getElementById('btn-train2').disabled = false;
+}
+
+async function mlPredict() {
+  if (!SkinML.isTrained) return;
+
+  const inputs = {
+    temperature:   parseFloat(document.getElementById('s-temp').value),
+    humidity:      parseFloat(document.getElementById('s-hum').value),
+    skin_moisture: parseFloat(document.getElementById('s-moist').value),
+    skin_type:     parseFloat(document.getElementById('s-type').value),
+    redness:       parseFloat(document.getElementById('s-red').value),
+  };
+
+  try {
+    const result = await SkinML.predict(inputs);
+    renderPrediction(result);
+  } catch (err) {
+    document.getElementById('placeholder').querySelector('.placeholder-sub').textContent = 'Prediction error: ' + err.message;
+  }
+}
+
+function mlReset() {
+  SkinML.reset();
+  setStatus('idle');
+  document.getElementById('btn-predict').disabled  = true;
+  document.getElementById('btn-predict2').disabled = true;
+  document.getElementById('progress-wrap').classList.remove('show');
+  document.getElementById('pred-section').classList.remove('show');
+  document.getElementById('prog-fill').style.width = '0%';
+  document.getElementById('loss-log').textContent = '';
+  const ph = document.getElementById('placeholder');
+  ph.style.display = '';
+  ph.querySelector('.placeholder-title').textContent = 'Neural network awaiting training';
+  ph.querySelector('.placeholder-sub').innerHTML = 'Press <kbd>Train Model</kbd> to generate 600 synthetic skin samples<br>and train a 4-layer TensorFlow.js network fully in-browser.<br>No internet. No server. No data leaves your device.';
+}
+
+function scoreColor(v) {
+  if (v >= 75) return 'var(--green2)';
+  if (v >= 50) return 'var(--blue2)';
+  if (v >= 30) return 'var(--warn)';
+  return 'var(--red2)';
+}
+
+function renderPrediction(result) {
+  const { hydration, barrier, stress, health, confidence, suggestions } = result;
+
+  // Confidence dots
+  const litDots = Math.round((confidence / 100) * 5);
+  document.getElementById('conf-row').innerHTML =
+    Array.from({length:5}, (_,i) => `<div class="conf-dot ${i<litDots?'lit':''}"></div>`).join('') +
+    `<span class="conf-label">${confidence}% confidence</span>`;
+
+  document.getElementById('pred-ts').textContent = '· ' + new Date().toLocaleTimeString();
+
+  // Scores
+  const scores = [
+    { icon:'💧', label:'Hydration', val:hydration, advice: hydration>=75?'Well hydrated':hydration>=50?'Adequate hydration':hydration>=30?'Mildly dry — moisturise soon':'Critically dehydrated' },
+    { icon:'🛡', label:'Barrier',   val:barrier,   advice: barrier>=75?'Strong barrier':barrier>=55?'Moderate barrier':barrier>=35?'Weakened — avoid actives':'Compromised — repair mode only' },
+    { icon:'🔥', label:'Heat Stress', val:stress,  advice: stress<25?'Low — comfortable':stress<50?'Moderate — SPF recommended':stress<75?'High — seek shade':'Very high — cooling mist + SPF 50', invert:true },
+    { icon:'🩺', label:'Overall Health', val:health, advice: health>=80?'Excellent — keep it up':health>=60?'Good — minor tweaks needed':health>=40?'Fair — follow suggestions below':'Poor — prioritise skin recovery' },
+  ];
+
+  document.getElementById('scores-grid').innerHTML = scores.map(s => {
+    const col = s.invert ? scoreColor(100 - s.val) : scoreColor(s.val);
+    return `
+      <div class="score-card" style="--sc:${col}">
+        <span class="sc-icon">${s.icon}</span>
+        <div class="sc-label">${s.label}</div>
+        <div class="sc-value">${s.val}</div>
+        <div class="sc-bar-track">
+          <div class="sc-bar-fill" style="width:${s.val}%;background:${col};box-shadow:0 0 8px ${col}"></div>
+        </div>
+        <div class="sc-advice">${s.advice}</div>
+      </div>`;
+  }).join('');
+
+  // Suggestions
+  const pc = { high:'p-high', med:'p-med', low:'p-low' };
+  document.getElementById('sug-grid').innerHTML = suggestions.map(s => `
+    <div class="sug-card ${pc[s.priority]||'p-low'}">
+      <div class="sug-head">
+        <span class="sug-icon">${s.icon}</span>
+        <span class="sug-cat">${s.category}</span>
+        <span class="sug-priority">${s.priority}</span>
+      </div>
+      <div class="sug-text">${s.text}</div>
+    </div>`).join('');
+
+  // Hide placeholder, show results
+  document.getElementById('placeholder').style.display = 'none';
+  document.getElementById('pred-section').classList.add('show');
+
+  // Also switch to ML tab if on sliders
+  showTab('ml');
+}
+
+// Slider sync
+function syncSlider(key) {
+  const map = { temp:'s-temp', hum:'s-hum', moist:'s-moist', type:'s-type', red:'s-red' };
+  const val = document.getElementById(map[key]).value;
+  const dec = key === 'temp' ? 1 : 0;
+
+  if (key === 'type') {
+    const labels = ['Dry','Normal','Oily'];
+    document.getElementById('v-type-text').textContent = labels[parseInt(val)] || 'Normal';
+  } else {
+    document.getElementById('v-' + key).textContent = parseFloat(val).toFixed(dec);
+  }
+
+  if (SkinML.isTrained) mlPredict();
+}
+
+// Initial state
+setStatus('idle');
+
+/* ══════════════════════════════════════════════
+   ESP32 SERIAL BRIDGE
+══════════════════════════════════════════════ */
+const ESP = (() => {
+  const BRIDGE = 'http://localhost:8765';
+  let _pollTimer = null;
+  let _lastData  = null;
+  let _connected = false;
+
+  function _setDot(state) {
+    const d = document.getElementById('esp-dot');
+    const t = document.getElementById('esp-status-text');
+    d.className = 'esp-conn-dot';
+    if (state === 'connected') { d.classList.add('connected'); t.textContent = 'Connected'; }
+    else if (state === 'error')     { d.classList.add('error');     t.textContent = 'Error'; }
+    else if (state === 'trying')    { d.classList.add('trying');    t.textContent = 'Connecting…'; }
+    else { t.textContent = 'Disconnected'; }
+  }
+
+  function _showError(msg) {
+    const el = document.getElementById('esp-error');
+    if (msg) { el.textContent = msg; el.classList.add('show'); }
+    else      { el.textContent = '';  el.classList.remove('show'); }
+  }
+
+  function _flash(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.add('updated');
+    setTimeout(() => el.classList.remove('updated'), 600);
+  }
+
+  function _safeSet(id, val, unit) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const txt = val !== null && val !== undefined ? String(val) + (unit||'') : '--';
+    if (el.textContent !== txt) { el.textContent = txt; _flash(id); }
+  }
+
+  function _updateCards(d) {
+    if (!d) return;
+    const dhtErr = d.dht_error;
+    const sc_temp = document.getElementById('sc-temp');
+    if (sc_temp) sc_temp.classList.toggle('dht-err', dhtErr);
+    _safeSet('sv-temp',  dhtErr ? 'DHT ERR' : (d.temperature !== null ? d.temperature.toFixed(1) : '--'), dhtErr ? '' : '°C');
+    _safeSet('sv-hum',   dhtErr ? 'DHT ERR' : (d.humidity    !== null ? d.humidity.toFixed(0)    : '--'), dhtErr ? '' : '%');
+    _safeSet('sv-moist', d.skin_moisture !== null ? d.skin_moisture : '--', '%');
+    _safeSet('sv-raw',   d.moisture_raw  !== null ? d.moisture_raw  : '--', '');
+    _safeSet('sv-type',  d.skin_type     !== null ? d.skin_type     : '--', '');
+    _safeSet('sv-ts',    d.timestamp     !== null ? d.timestamp     : '--', '');
+
+    ['sc-temp','sc-hum','sc-moist','sc-raw','sc-type','sc-ts'].forEach(id => {
+      const c = document.getElementById(id);
+      if (c && d.timestamp) c.classList.add('live');
+    });
+
+    const haveData = d.temperature !== null || d.skin_moisture !== null;
+    document.getElementById('btn-apply-sensor').disabled  = !haveData;
+    document.getElementById('btn-apply-predict').disabled = !haveData;
+    if (haveData) document.getElementById('apply-note').textContent = `Updated ${d.timestamp||''}`;
+
+    // Also update live pills in sliders tab
+    if (d.temperature  !== null) { const p=document.getElementById('pill-temp');  if(p){p.textContent=`🌡 Temp: ${d.temperature.toFixed(1)}°C`; p.classList.add('live');} }
+    if (d.humidity     !== null) { const p=document.getElementById('pill-hum');   if(p){p.textContent=`💧 Hum: ${d.humidity.toFixed(0)}%`;      p.classList.add('live');} }
+    if (d.skin_moisture!== null) { const p=document.getElementById('pill-moist'); if(p){p.textContent=`🩺 Moisture: ${d.skin_moisture}%`;       p.classList.add('live');} }
+    if (d.skin_type    !== null) { const p=document.getElementById('pill-type');  if(p){p.textContent=`🏷 Type: ${d.skin_type}`;               p.classList.add('live');} }
+
+    _lastData = d;
+    _connected = d.connected;
+  }
+
+  async function _poll() {
+    try {
+      const r = await fetch(BRIDGE + '/data', { signal: AbortSignal.timeout(2000) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      _showError(d.error || null);
+      _setDot(d.connected ? 'connected' : (d.error ? 'error' : 'trying'));
+      _updateCards(d);
+    } catch (e) {
+      _setDot('error');
+      _showError('Cannot reach bridge — run: python serial_bridge.py');
+    }
+  }
+
+  function startPolling() {
+    if (_pollTimer) return;
+    _poll();
+    _pollTimer = setInterval(_poll, 1500);
+  }
+
+  function stopPolling() {
+    if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null; }
+    _setDot('');
+    document.getElementById('btn-apply-sensor').disabled  = true;
+    document.getElementById('btn-apply-predict').disabled = true;
+    document.getElementById('apply-note').textContent = 'Connect sensor to enable';
+    document.getElementById('btn-connect').style.display    = '';
+    document.getElementById('btn-disconnect').style.display = 'none';
+  }
+
+  async function refreshPorts() {
+    try {
+      const r = await fetch(BRIDGE + '/ports', { signal: AbortSignal.timeout(2000) });
+      const ports = await r.json();
+      const sel = document.getElementById('esp-port-select');
+      sel.innerHTML = '';
+      if (ports.length === 0) {
+        sel.innerHTML = '<option value="">No ports found</option>';
+        return;
+      }
+      ports.forEach(p => {
+        const o = document.createElement('option');
+        o.value = p.port; o.textContent = p.port + (p.desc ? ' — ' + p.desc.slice(0,30) : '');
+        if (p.port === 'COM7') o.selected = true;
+        sel.appendChild(o);
+      });
+    } catch {
+      _showError('Bridge offline — run serial_bridge.py first');
+    }
+  }
+
+  async function connect(port) {
+    _setDot('trying');
+    _showError(null);
+    try {
+      const r = await fetch(BRIDGE + '/connect', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ port }), signal: AbortSignal.timeout(3000)
+      });
+      const d = await r.json();
+      if (!d.success) { _setDot('error'); _showError(d.error || 'Connect failed'); return false; }
+      document.getElementById('btn-connect').style.display    = 'none';
+      document.getElementById('btn-disconnect').style.display = '';
+      startPolling();
+      return true;
+    } catch (e) {
+      _setDot('error');
+      _showError('Bridge offline — start serial_bridge.py first');
+      return false;
+    }
+  }
+
+  function getLastData() { return _lastData; }
+
+  return { connect, refreshPorts, startPolling, stopPolling, getLastData };
+})();
+
+async function espRefreshPorts() { await ESP.refreshPorts(); }
+async function espConnect() {
+  const port = document.getElementById('esp-port-select').value || 'COM7';
+  await ESP.connect(port);
+}
+function espDisconnect() { ESP.stopPolling(); }
+
+function espApplyToSliders() {
+  const d = ESP.getLastData();
+  if (!d) return;
+  if (d.temperature  !== null) { document.getElementById('s-temp').value  = d.temperature.toFixed(1);  syncSlider('temp'); }
+  if (d.humidity     !== null) { document.getElementById('s-hum').value   = d.humidity.toFixed(0);     syncSlider('hum'); }
+  if (d.skin_moisture!== null) { document.getElementById('s-moist').value = d.skin_moisture;           syncSlider('moist'); }
+  if (d.skin_type    !== null) {
+    const map = {DRY:0,NORMAL:1,OILY:2};
+    const v = map[(d.skin_type||'').toUpperCase()];
+    if (v !== undefined) { document.getElementById('s-type').value = v; syncSlider('type'); }
+  }
+  showTab('sliders');
+}
+
+function espApplyAndPredict() {
+  espApplyToSliders();
+  setTimeout(() => { showTab('ml'); mlPredict(); }, 50);
+}
+
+/* ══════════════════════════════════════════════
+   IMAGE UPLOAD REDNESS ANALYZER
+══════════════════════════════════════════════ */
+const ImgRedness = (() => {
+  let _redness = 0;
+  let _history = []; // [{thumb, pct, name}]
+
+  function _redColor(pct) {
+    return pct >= 40 ? 'var(--red2)' : pct >= 20 ? 'var(--warn)' : 'var(--green2)';
+  }
+
+  function _redDesc(pct) {
+    if (pct >= 40) return 'Significant redness — inflammation or irritation likely.';
+    if (pct >= 20) return 'Mild redness — minor flush or irritation detected.';
+    return 'Low redness — skin tone looks calm and healthy.';
+  }
+
+  function _analyseRegion(data, w, h, x0, y0, x1, y1) {
+    let red = 0, total = 0;
+    for (let y = y0; y < y1; y += 2) {
+      for (let x = x0; x < x1; x += 2) {
+        const idx = (y * w + x) * 4;
+        const r = data[idx], g = data[idx+1], b = data[idx+2];
+        if (r > 100 && r > g * 1.35 && r > b * 1.25) red++;
+        total++;
+      }
+    }
+    return total > 0 ? Math.min(80, Math.round((red / total) * 100)) : 0;
+  }
+
+  function _drawOverlay(canvas, imgCanvas) {
+    const w = imgCanvas.width, h = imgCanvas.height;
+    canvas.width = imgCanvas.width; canvas.height = imgCanvas.height;
+    canvas.style.display = 'block';
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, w, h);
+    const src = imgCanvas.getContext('2d').getImageData(0, 0, w, h);
+    const out = ctx.createImageData(w, h);
+    for (let i = 0; i < src.data.length; i += 4) {
+      const r = src.data[i], g = src.data[i+1], b = src.data[i+2];
+      const isRed = r > 100 && r > g * 1.35 && r > b * 1.25;
+      out.data[i]   = isRed ? 230 : 0;
+      out.data[i+1] = 0;
+      out.data[i+2] = isRed ? 0 : 0;
+      out.data[i+3] = isRed ? 180 : 0;
+    }
+    ctx.putImageData(out, 0, 0);
+  }
+
+  function analyse(img, fileName) {
+    const canvas = document.getElementById('img-canvas');
+    const MAX = 600;
+    let w = img.naturalWidth, h = img.naturalHeight;
+    const scale = Math.min(1, MAX / Math.max(w, h));
+    w = Math.round(w * scale); h = Math.round(h * scale);
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, w, h);
+    const data = ctx.getImageData(0, 0, w, h).data;
+
+    // Overall
+    const overall = _analyseRegion(data, w, h, 0, 0, w, h);
+    _redness = overall;
+
+    // Region breakdown
+    const top   = _analyseRegion(data, w, h, 0,       0,       w,     Math.floor(h/3));
+    const mid   = _analyseRegion(data, w, h, 0,       Math.floor(h/3), w, Math.floor(2*h/3));
+    const bot   = _analyseRegion(data, w, h, 0,       Math.floor(2*h/3), w, h);
+    const left  = _analyseRegion(data, w, h, 0,       0,       Math.floor(w/2), h);
+    const right = _analyseRegion(data, w, h, Math.floor(w/2), 0, w, h);
+
+    // Update meter
+    const rmv  = document.getElementById('rm-value');
+    const rmf  = document.getElementById('rm-fill');
+    const rmd  = document.getElementById('rm-desc');
+    const rmpi = document.getElementById('img-pixel-info');
+    if (rmv)  { rmv.innerHTML = overall + '<span class="rm-unit">%</span>'; rmv.style.color = _redColor(overall); }
+    if (rmf)  { rmf.style.width = (overall / 80 * 100) + '%'; rmf.style.background = _redColor(overall); }
+    if (rmd)  rmd.textContent = _redDesc(overall);
+    if (rmpi) rmpi.textContent = `${w}×${h}px`;
+
+    // Region bars
+    const regionData = [['top',top],['mid',mid],['bot',bot],['left',left],['right',right]];
+    regionData.forEach(([key, val]) => {
+      const f = document.getElementById('rf-'+key);
+      const p = document.getElementById('rp-'+key);
+      if (f) { f.style.width = (val/80*100)+'%'; f.style.background = _redColor(val); }
+      if (p) p.textContent = val + '%';
+    });
+    document.getElementById('region-list').style.display = '';
+
+    // Enable apply buttons
+    ['btn-redness-apply','btn-redness-predict'].forEach(id => {
+      const b = document.getElementById(id); if (b) b.disabled = false;
+    });
+
+    // Show overlay toggle
+    document.getElementById('overlay-row').style.display = '';
+
+    // Draw overlay canvas (hidden until toggle)
+    const oc = document.getElementById('img-overlay-canvas');
+    if (oc) _drawOverlay(oc, canvas);
+    if (!document.getElementById('overlay-toggle').checked) {
+      if (oc) oc.style.display = 'none';
+    }
+
+    // Save to history
+    const thumb = document.createElement('canvas');
+    thumb.width = 52; thumb.height = 52;
+    thumb.getContext('2d').drawImage(img, 0, 0, 52, 52);
+    const thumbUrl = thumb.toDataURL('image/jpeg', 0.7);
+    _history.unshift({ url: thumbUrl, pct: overall, name: (fileName||'image').slice(0,20) });
+    if (_history.length > 8) _history.pop();
+    _renderHistory();
+  }
+
+  function _renderHistory() {
+    const strip = document.getElementById('img-history-strip');
+    if (!strip) return;
+    if (_history.length === 0) { strip.innerHTML = '<div style="font-size:0.6rem;color:var(--muted)">No images analysed yet</div>'; return; }
+    strip.innerHTML = _history.map((h, i) => `
+      <div class="hist-thumb" onclick="ImgRedness._reapply(${i})" title="${h.name} · ${h.pct}%">
+        <img src="${h.url}" alt="${h.name}"/>
+        <span class="hist-badge">${h.pct}%</span>
+      </div>`).join('');
+  }
+
+  function _reapply(i) {
+    if (!_history[i]) return;
+    _redness = _history[i].pct;
+    const rmv = document.getElementById('rm-value');
+    const rmf = document.getElementById('rm-fill');
+    const rmd = document.getElementById('rm-desc');
+    const pct = _redness;
+    if (rmv) { rmv.innerHTML = pct + '<span class="rm-unit">%</span>'; rmv.style.color = _redColor(pct); }
+    if (rmf) { rmf.style.width = (pct/80*100)+'%'; rmf.style.background = _redColor(pct); }
+    if (rmd) rmd.textContent = _redDesc(pct);
+    ['btn-redness-apply','btn-redness-predict'].forEach(id => { const b=document.getElementById(id); if(b) b.disabled=false; });
+  }
+
+  function clearHistory() { _history = []; _renderHistory(); }
+  function getRedness() { return _redness; }
+
+  return { analyse, clearHistory, getRedness, _reapply };
+})();
+
+// Drag & drop wiring
+const dz = document.getElementById('drop-zone');
+if (dz) {
+  dz.addEventListener('dragover',  e => { e.preventDefault(); dz.classList.add('drag-over'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('drag-over'));
+  dz.addEventListener('drop', e => {
+    e.preventDefault(); dz.classList.remove('drag-over');
+    const file = e.dataTransfer.files[0];
+    if (file && file.type.startsWith('image/')) _loadFile(file);
+  });
+}
+
+function imgLoad(event) {
+  const file = event.target.files[0];
+  if (file) _loadFile(file);
+}
+
+function _loadFile(file) {
+  const url = URL.createObjectURL(file);
+  const img = document.getElementById('img-preview');
+  img.onload = () => {
+    img.style.display = 'block';
+    document.getElementById('drop-zone').style.display = 'none';
+    document.getElementById('btn-img-clear').style.display = '';
+    const info = document.getElementById('img-file-info');
+    if (info) { info.textContent = `${file.name}  ·  ${(file.size/1024).toFixed(0)} KB`; info.style.display = ''; }
+    ImgRedness.analyse(img, file.name);
+  };
+  img.src = url;
+}
+
+function imgClear() {
+  document.getElementById('img-preview').style.display = 'none';
+  document.getElementById('img-preview').src = '';
+  document.getElementById('drop-zone').style.display = '';
+  document.getElementById('btn-img-clear').style.display = 'none';
+  document.getElementById('img-file-input').value = '';
+  document.getElementById('overlay-row').style.display = 'none';
+  document.getElementById('region-list').style.display = 'none';
+  const oc = document.getElementById('img-overlay-canvas'); if(oc) oc.style.display='none';
+  const fi = document.getElementById('img-file-info'); if(fi) fi.style.display='none';
+  const rmv=document.getElementById('rm-value'); if(rmv){rmv.innerHTML='--<span class="rm-unit">%</span>';rmv.style.color='';}
+  const rmf=document.getElementById('rm-fill'); if(rmf){rmf.style.width='0%';}
+  const rmd=document.getElementById('rm-desc'); if(rmd) rmd.textContent='Upload a skin image to begin analysis';
+  ['btn-redness-apply','btn-redness-predict'].forEach(id=>{const b=document.getElementById(id);if(b)b.disabled=true;});
+}
+
+function imgToggleOverlay() {
+  const on = document.getElementById('overlay-toggle').checked;
+  const oc = document.getElementById('img-overlay-canvas');
+  if (oc) oc.style.display = on ? 'block' : 'none';
+}
+
+function imgClearHistory() { ImgRedness.clearHistory(); }
+
+function rednessApply() {
+  const pct = ImgRedness.getRedness();
+  document.getElementById('s-red').value = pct;
+  syncSlider('red');
+  const p = document.getElementById('pill-red');
+  if (p) { p.textContent = `🔴 Redness: ${pct}%`; p.classList.add('live'); }
+  showTab('sliders');
+}
+
+function rednessApplyAndPredict() {
+  rednessApply();
+  setTimeout(() => { showTab('ml'); mlPredict(); }, 50);
+}
+</script>
+</body>
+</html>
